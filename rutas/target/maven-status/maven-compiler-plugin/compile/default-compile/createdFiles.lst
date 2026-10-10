@@ -1,0 +1,6 @@
+com\rutalimpia\rutas\HojaRutaRepository.class
+com\rutalimpia\rutas\ParadaRepository.class
+com\rutalimpia\rutas\HojaRuta.class
+com\rutalimpia\rutas\Parada.class
+com\rutalimpia\rutas\RutasApplication.class
+com\rutalimpia\rutas\RutaController.class
