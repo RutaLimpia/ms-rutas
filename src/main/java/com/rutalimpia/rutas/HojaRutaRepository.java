@@ -1,8 +1,0 @@
-package com.rutalimpia.rutas;
-
-import org.springframework.data.jpa.repository.JpaRepository;
-import java.util.List;
-
-public interface HojaRutaRepository extends JpaRepository<HojaRuta, Long> {
-    List<HojaRuta> findByConductorId(Long conductorId);
-}
