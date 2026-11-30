@@ -48,6 +48,8 @@ class RutaServiceTest {
 
     @Test
     void crearParadaFijaEstadoPendiente() {
+        when(hojaRutaRepository.existsById(1L)).thenReturn(true);
+        when(paradaRepository.findFirstBySolicitudId(2L)).thenReturn(Optional.empty());
         when(paradaRepository.save(any(Parada.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Parada p = service.crearParada(new ParadaRequest(1L, 2L, "Calle 1", "VIDRIO"));
@@ -55,6 +57,40 @@ class RutaServiceTest {
         assertThat(p.getEstado()).isEqualTo("PENDIENTE");
         assertThat(p.getHojaRutaId()).isEqualTo(1L);
         assertThat(p.getSolicitudId()).isEqualTo(2L);
+    }
+
+    @Test
+    void crearParadaSinHojaOSinSolicitudLanzaYNoGuarda() {
+        assertThatThrownBy(() -> service.crearParada(new ParadaRequest(null, 2L, "Calle 1", "VIDRIO")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.crearParada(new ParadaRequest(1L, null, "Calle 1", "VIDRIO")))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(paradaRepository, never()).save(any());
+    }
+
+    @Test
+    void crearParadaEnHojaInexistenteLanzaYNoGuarda() {
+        when(hojaRutaRepository.existsById(999L)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.crearParada(new ParadaRequest(999L, 2L, "Calle 1", "VIDRIO")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Hoja de ruta inexistente: 999");
+        verify(paradaRepository, never()).save(any());
+    }
+
+    @Test
+    void crearParadaRepetidaDevuelveLaExistente() {
+        Parada existente = paradaEnHoja1();
+        existente.setSolicitudId(2L);
+        existente.setEstado("REALIZADA");
+        when(hojaRutaRepository.existsById(1L)).thenReturn(true);
+        when(paradaRepository.findFirstBySolicitudId(2L)).thenReturn(Optional.of(existente));
+
+        Parada p = service.crearParada(new ParadaRequest(1L, 2L, "Otra calle", "PAPEL"));
+
+        assertThat(p).isSameAs(existente);
+        assertThat(p.getEstado()).isEqualTo("REALIZADA");
+        verify(paradaRepository, never()).save(any());
     }
 
     @Test

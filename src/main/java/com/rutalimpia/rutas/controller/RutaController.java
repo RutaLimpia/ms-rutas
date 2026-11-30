@@ -7,9 +7,12 @@ import com.rutalimpia.rutas.model.Parada;
 import com.rutalimpia.rutas.service.AccesoDenegadoException;
 import com.rutalimpia.rutas.service.RutaService;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.client.RestClientException;
 
 import java.util.List;
 import java.util.Map;
@@ -18,6 +21,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/v1/rutas")
 public class RutaController {
+
+    private static final Logger log = LoggerFactory.getLogger(RutaController.class);
 
     private final RutaService service;
 
@@ -72,5 +77,14 @@ public class RutaController {
     @ExceptionHandler(AccesoDenegadoException.class)
     public ResponseEntity<Map<String, String>> sinAcceso(AccesoDenegadoException e) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+    }
+
+    // Solicitudes no responde o devuelve un error. La parada ya quedó guardada.
+    @ExceptionHandler(RestClientException.class)
+    public ResponseEntity<Map<String, String>> solicitudesNoDisponible(RestClientException e) {
+        log.error("No se pudo notificar a Solicitudes", e);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error",
+                "El resultado quedó registrado, pero no se pudo notificar a Solicitudes. "
+                        + "Reintente: la operación es segura de repetir."));
     }
 }

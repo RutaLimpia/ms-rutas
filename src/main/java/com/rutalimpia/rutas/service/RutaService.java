@@ -44,7 +44,19 @@ public class RutaService {
     }
 
     // Llamado solo por la Lambda de asignación (red privada, sin ruta de gateway).
+    // Una parada por solicitud: si SQS o la Lambda repiten el mensaje, se devuelve la existente.
     public Parada crearParada(ParadaRequest request) {
+        if (request.hojaRutaId() == null || request.solicitudId() == null) {
+            throw new IllegalArgumentException("hojaRutaId y solicitudId son obligatorios");
+        }
+        if (!hojaRutaRepository.existsById(request.hojaRutaId())) {
+            throw new IllegalArgumentException("Hoja de ruta inexistente: " + request.hojaRutaId());
+        }
+        return paradaRepository.findFirstBySolicitudId(request.solicitudId())
+                .orElseGet(() -> nuevaParada(request));
+    }
+
+    private Parada nuevaParada(ParadaRequest request) {
         Parada parada = new Parada();
         parada.setHojaRutaId(request.hojaRutaId());
         parada.setSolicitudId(request.solicitudId());
