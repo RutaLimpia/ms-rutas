@@ -1,56 +1,76 @@
 package com.rutalimpia.rutas.controller;
 
+import com.rutalimpia.rutas.dto.HojaRutaRequest;
+import com.rutalimpia.rutas.dto.ParadaRequest;
 import com.rutalimpia.rutas.model.HojaRuta;
 import com.rutalimpia.rutas.model.Parada;
-import com.rutalimpia.rutas.repository.HojaRutaRepository;
-import com.rutalimpia.rutas.repository.ParadaRepository;
+import com.rutalimpia.rutas.service.AccesoDenegadoException;
+import com.rutalimpia.rutas.service.RutaService;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
 
+// X-Usuario-Id y X-Rol los pone API Gateway a partir del JWT validado por el authorizer.
 @RestController
-@RequestMapping("/rutas")
+@RequestMapping("/v1/rutas")
 public class RutaController {
 
-    private final HojaRutaRepository hojaRutaRepository;
-    private final ParadaRepository paradaRepository;
+    private final RutaService service;
 
-    public RutaController(HojaRutaRepository hojaRutaRepository, ParadaRepository paradaRepository) {
-        this.hojaRutaRepository = hojaRutaRepository;
-        this.paradaRepository = paradaRepository;
+    public RutaController(RutaService service) {
+        this.service = service;
     }
 
+    // Interno: lo invoca la Lambda de asignación.
     @PostMapping("/hojas")
-    public HojaRuta crearHoja(@RequestBody HojaRuta hoja) {
-        return hojaRutaRepository.save(hoja);
+    public HojaRuta crearHoja(@RequestBody HojaRutaRequest request) {
+        return service.crearHoja(request);
     }
 
     @GetMapping("/conductor/{conductorId}/hojas")
-    public List<HojaRuta> hojasPorConductor(@PathVariable Long conductorId) {
-        return hojaRutaRepository.findByConductorId(conductorId);
+    public List<HojaRuta> hojasPorConductor(@RequestHeader("X-Usuario-Id") Long usuarioId,
+                                            @RequestHeader("X-Rol") String rol,
+                                            @PathVariable Long conductorId) {
+        return service.hojasDeConductor(usuarioId, rol, conductorId);
     }
 
+    // Interno: lo invoca la Lambda de asignación.
     @PostMapping("/paradas")
-    public Parada crearParada(@RequestBody Parada parada) {
-        parada.setEstado("PENDIENTE");
-        return paradaRepository.save(parada);
+    public Parada crearParada(@RequestBody ParadaRequest request) {
+        return service.crearParada(request);
     }
 
     @GetMapping("/hojas/{hojaRutaId}/paradas")
-    public List<Parada> paradasPorHoja(@PathVariable Long hojaRutaId) {
-        return paradaRepository.findByHojaRutaId(hojaRutaId);
+    public ResponseEntity<List<Parada>> paradasPorHoja(@RequestHeader("X-Usuario-Id") Long usuarioId,
+                                                       @RequestHeader("X-Rol") String rol,
+                                                       @PathVariable Long hojaRutaId) {
+        return service.paradasDeHoja(usuarioId, rol, hojaRutaId)
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
     }
 
     // El conductor registra si el retiro fue realizado o falló
     @PutMapping("/paradas/{id}/resultado")
-    public ResponseEntity<?> resultado(@PathVariable Long id, @RequestBody Map<String, String> body) {
-        return paradaRepository.findById(id).map(p -> {
-            p.setEstado(body.getOrDefault("estado", "NO_REALIZADA"));
-            paradaRepository.save(p);
-            return ResponseEntity.ok(p);
-        }).orElse(ResponseEntity.notFound().build());
+    public ResponseEntity<?> resultado(@RequestHeader("X-Usuario-Id") Long usuarioId,
+                                       @RequestHeader("X-Rol") String rol,
+                                       @PathVariable Long id,
+                                       @RequestBody Map<String, String> body) {
+        return service.registrarResultado(usuarioId, rol, id, body.get("estado"))
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, String>> estadoInvalido(IllegalArgumentException e) {
+        return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(AccesoDenegadoException.class)
+    public ResponseEntity<Map<String, String>> sinAcceso(AccesoDenegadoException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
     }
 }

@@ -1,49 +1,32 @@
-# RutaLimpia - Microservicios
+# RutaLimpia - Servicio de Rutas
 
-4 microservicios Spring Boot (Java 21, Maven, JPA + MySQL):
+Construye la hoja de ruta de cada camión y registra el resultado de cada parada. Puerto 8084. Base de datos: `db_rutas` (MySQL).
 
-| Servicio        | Puerto | Base de datos     |
-|-----------------|--------|-------------------|
-| autenticacion   | 8081   | db_autenticacion  |
-| solicitudes     | 8082   | db_solicitudes    |
-| flota           | 8083   | db_flota          |
-| rutas           | 8084   | db_rutas          |
+## Endpoints públicos (vía API Gateway, solo conductores)
 
-## Requisitos
-- MySQL corriendo en localhost:3306 (usuario root / password root, ajustar en application.properties)
-- JDK 21+
+Requieren JWT. API Gateway envía `X-Usuario-Id` y `X-Rol`.
 
-## Ejecutar cada servicio
+| Método | Ruta | Regla |
+|---|---|---|
+| GET | `/v1/rutas/conductor/{conductorId}/hojas` | Solo rol `CONDUCTOR`. Si `conductorId` no es el suyo, lista vacía. Otro rol: 403. |
+| GET | `/v1/rutas/hojas/{hojaRutaId}/paradas` | Solo rol `CONDUCTOR` y dueño de la hoja. Hoja ajena o inexistente: 404. Otro rol: 403. |
+| PUT | `/v1/rutas/paradas/{id}/resultado` | Body: `{estado: "REALIZADA" \| "NO_REALIZADA"}`. Sin estado se asume `NO_REALIZADA`. Otro valor: 400. Parada ajena o inexistente: 404. Otro rol: 403. |
+
+## Endpoints internos (red privada, sin ruta de gateway)
+
+| Método | Ruta | Uso |
+|---|---|---|
+| POST | `/v1/rutas/hojas` | Crear hoja. Lo usa la Lambda de asignación. |
+| POST | `/v1/rutas/paradas` | Crear parada en estado `PENDIENTE`. Lo usa la Lambda de asignación. |
+
+## Ejecutar
+
 ```
-cd autenticacion
-mvn spring-boot:run
+mvn spring-boot:run   # desde la carpeta ms-rutas
 ```
-(igual en solicitudes, flota y rutas)
 
-## Endpoints principales
+## Pruebas
 
-### autenticacion (8081)
-- POST /auth/registro  {nombre, email, password, rol: "VECINO" | "CONDUCTOR"}
-- POST /auth/login     {email, password} -> {token, rol, nombre, id}
-
-### solicitudes (8082)
-- POST /solicitudes   {vecinoId, direccion, tipoResiduo, horarioPreferido} -> 202 + folio
-- GET  /solicitudes?vecinoId=1
-- GET  /solicitudes/{id}
-
-### flota (8083)
-- POST /flota/camiones  {patente, capacidad, conductorId, disponible}
-- GET  /flota/camiones
-- GET  /flota/camiones/disponibles
-- PUT  /flota/camiones/{id}/disponibilidad  {disponible: true|false}
-
-### rutas (8084)
-- POST /rutas/hojas  {conductorId, camionId, fecha}
-- GET  /rutas/conductor/{conductorId}/hojas
-- POST /rutas/paradas  {hojaRutaId, solicitudId, direccion, tipoResiduo}
-- GET  /rutas/hojas/{hojaRutaId}/paradas
-- PUT  /rutas/paradas/{id}/resultado  {estado: "REALIZADA" | "NO_REALIZADA"}
-
-## Notas
-- solicitudes publica un mensaje en SQS al crear la solicitud. Si `sqs.queue.url` está vacío en application.properties, solo lo registra en consola (modo local).
-- El nombre de la carpeta original "Proyecto predeterminado" impidió crear directorios de build (OneDrive/permisos), por eso el proyecto se copió a C:\Users\Diazl\rutalimpia.
+```
+mvn test
+```
