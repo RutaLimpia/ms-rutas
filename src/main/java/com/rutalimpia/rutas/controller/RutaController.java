@@ -79,10 +79,10 @@ public class RutaController {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
     }
 
-    // Solicitudes no responde o devuelve un error. La parada ya quedó guardada.
+    // Flota o Solicitudes no responden o devuelven un error. La parada ya quedó guardada.
     @ExceptionHandler(RestClientException.class)
-    public ResponseEntity<Map<String, String>> solicitudesNoDisponible(RestClientException e) {
-        log.error("No se pudo notificar a Solicitudes", e);
+    public ResponseEntity<Map<String, String>> servicioNoDisponible(RestClientException e) {
+        log.error("No se pudo completar el resultado: falló la llamada a Flota o a Solicitudes", e);
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error",
                 "El resultado quedó registrado, pero no se pudo notificar a Solicitudes. "
                         + "Reintente: la operación es segura de repetir."));

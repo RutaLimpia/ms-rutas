@@ -10,19 +10,31 @@ Requieren JWT. API Gateway envía `X-Usuario-Id` y `X-Rol`; si falta alguno de l
 |---|---|---|
 | GET | `/v1/rutas/conductor/{conductorId}/hojas` | Solo rol `CONDUCTOR`. Si `conductorId` no es el suyo, lista vacía. Otro rol: 403. |
 | GET | `/v1/rutas/hojas/{hojaRutaId}/paradas` | Solo rol `CONDUCTOR` y dueño de la hoja. Hoja ajena o inexistente: 404. Otro rol: 403. |
-| PUT | `/v1/rutas/paradas/{id}/resultado` | Body: `{estado: "REALIZADA" \| "NO_REALIZADA"}`. Sin el campo `estado` (body `{}`) se asume `NO_REALIZADA`. Otro valor: 400. Parada ajena o inexistente: 404. Otro rol: 403. Tras guardar, notifica a Solicitudes (ver abajo). |
+| PUT | `/v1/rutas/paradas/{id}/resultado` | Body: `{estado: "REALIZADA" \| "NO_REALIZADA"}`. Sin el campo `estado` (body `{}`) se asume `NO_REALIZADA`. Otro valor: 400. Parada ajena o inexistente: 404. Otro rol: 403. Tras guardar, libera la capacidad del camión y notifica a Solicitudes (ver abajo). |
 
-### Notificación a Solicitudes
+### Qué pasa al registrar un resultado
 
-Al registrar un resultado, el servicio guarda la parada y luego llama a `PUT {solicitudes.url}/v1/solicitudes/{solicitudId}/estado` (timeout de conexión 3 s, de lectura 5 s). Si la parada no tiene `solicitudId`, no hay llamada.
+En este orden:
 
-Si la llamada falla (sin respuesta o con un error de Solicitudes), responde **503** con `{"error": "El resultado quedó registrado, pero no se pudo notificar a Solicitudes. Reintente: la operación es segura de repetir."}`. La parada queda guardada en `db_rutas`, pero la solicitud puede quedar sin actualizar: el conductor debe reintentar. Reenviar el mismo estado es seguro (idempotente).
+1. Guarda el estado de la parada.
+2. Si la parada no tiene `camionLiberado`, llama a `POST {flota.url}/v1/flota/camiones/{camionId}/liberar` con el camión de la hoja y marca `camionLiberado = true`. Vale para `REALIZADA` y `NO_REALIZADA`: en ambos casos el retiro deja de ocupar capacidad.
+3. Notifica a Solicitudes con `PUT {solicitudes.url}/v1/solicitudes/{solicitudId}/estado`, si la parada tiene `solicitudId`.
+
+Las llamadas usan timeout de conexión de 3 s y de lectura de 5 s.
+
+Si Flota o Solicitudes fallan (sin respuesta o con un error), responde **503** con `{"error": "El resultado quedó registrado, pero no se pudo notificar a Solicitudes. Reintente: la operación es segura de repetir."}`. La parada queda guardada en `db_rutas`; el conductor debe reintentar y el reintento completa lo que falte:
+
+- Si falló Flota, vuelve a pedir la liberación y luego notifica.
+- Si falló Solicitudes, no libera otra vez (`camionLiberado` ya es `true`) y solo notifica.
+- Un **409** de Flota (no había retiros que liberar) se trata como liberado, para no dejar la parada reintentando para siempre.
+
+**Límites conocidos.** `liberar` no identifica el retiro. El camión se podría liberar dos veces si Flota aplica la liberación pero la respuesta se pierde (timeout), si falla la base justo antes de marcar `camionLiberado`, o si llegan dos registros simultáneos de la misma parada. La solución de fondo es que Flota reciba un identificador del retiro y sea idempotente.
 
 ## Endpoints internos (red privada, sin ruta de gateway)
 
 | Método | Ruta | Uso |
 |---|---|---|
-| POST | `/v1/rutas/hojas` | Body: `{conductorId, camionId, fecha}`. Crea la hoja y responde 200. Hay una hoja por conductor y día: si ya existe, devuelve la misma sin modificarla (tampoco cambia el camión). Lo usa la Lambda de asignación. |
+| POST | `/v1/rutas/hojas` | Body: `{conductorId, camionId, fecha}`, los tres obligatorios (si no, 400). Crea la hoja y responde 200. Hay **una hoja por camión y día**: si ya existe, devuelve la misma sin modificarla. Una restricción única `(camion_id, fecha)` impide duplicarla aunque lleguen dos peticiones a la vez. La hoja guarda el `conductorId`, y las consultas del conductor usan ese campo: un conductor con dos camiones ve dos hojas. Lo usa la Lambda de asignación. |
 | POST | `/v1/rutas/paradas` | Body: `{hojaRutaId, solicitudId, direccion, tipoResiduo}`. Crea la parada en estado `PENDIENTE` y responde 200. Es idempotente por `solicitudId`: si ya hay una parada para esa solicitud, la devuelve sin modificarla y no crea otra. `hojaRutaId` y `solicitudId` son obligatorios y la hoja debe existir; si no, responde 400. Lo usa la Lambda de asignación. **Límite conocido:** dos entregas simultáneas del mismo mensaje podrían crear paradas duplicadas. Es improbable, porque la Lambda solo asigna solicitudes `PENDIENTE`. La solución de fondo sería una cola SQS FIFO con deduplicación por `solicitudId`. |
 
 ## Ejecutar
@@ -52,7 +64,7 @@ Construir y ejecutar (esperar antes a que MySQL acepte conexiones):
 
 ```
 docker build -t rutalimpia/rutas:1.0 .
-docker run -d --name rutas --network rutalimpia-net -p 8084:8084 -e DB_URL="jdbc:mysql://mysql-rl:3306/db_rutas?createDatabaseIfNotExist=true" -e DB_USER=root -e DB_PASSWORD=root -e SOLICITUDES_URL=http://solicitudes:8082 rutalimpia/rutas:1.0
+docker run -d --name rutas --network rutalimpia-net -p 8084:8084 -e DB_URL="jdbc:mysql://mysql-rl:3306/db_rutas?createDatabaseIfNotExist=true" -e DB_USER=root -e DB_PASSWORD=root -e SOLICITUDES_URL=http://solicitudes:8082 -e FLOTA_URL=http://flota:8083 rutalimpia/rutas:1.0
 ```
 
 Comprobar el estado:
@@ -64,7 +76,7 @@ docker ps   # la columna STATUS debe mostrar (healthy)
 
 La clave `root` es solo para pruebas locales.
 
-Para registrar resultados de paradas, el contenedor `solicitudes` debe estar corriendo en la misma red (ver el README de ms-solicitudes). Dentro de la red de Docker, `SOLICITUDES_URL` usa el nombre del servicio (`http://solicitudes:8082`), no `localhost`, que es el propio contenedor.
+Para registrar resultados de paradas, los contenedores `flota` y `solicitudes` deben estar corriendo en la misma red (ver sus README). Dentro de la red de Docker, `FLOTA_URL` y `SOLICITUDES_URL` usan el nombre del servicio (`http://flota:8083`, `http://solicitudes:8082`), no `localhost`, que es el propio contenedor.
 
 ### Variables de entorno
 
@@ -76,6 +88,7 @@ Para registrar resultados de paradas, el contenedor `solicitudes` debe estar cor
 | `DB_PASSWORD` | secret `db_password`; si no existe, vacío | Clave de la base de datos. |
 | `SHOW_SQL` | `false` | Muestra en el log las sentencias SQL. |
 | `SOLICITUDES_URL` | `http://localhost:8082` | URL base de ms-solicitudes. En contenedor se debe definir (`http://solicitudes:8082`). |
+| `FLOTA_URL` | `http://localhost:8083` | URL base de ms-flota. En contenedor se debe definir (`http://flota:8083`). |
 
 La imagen define además `JAVA_TOOL_OPTIONS` (por defecto `-XX:MaxRAMPercentage=75`), que la JVM lee automáticamente. Al redefinirla con `-e` se reemplaza el valor completo.
 

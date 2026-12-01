@@ -9,9 +9,11 @@ import com.rutalimpia.rutas.repository.ParadaRepository;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -21,7 +23,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -31,12 +35,14 @@ class RutaServiceTest {
     @Mock HojaRutaRepository hojaRutaRepository;
     @Mock ParadaRepository paradaRepository;
     @Mock NotificadorSolicitudes notificador;
+    @Mock LiberadorCamion liberador;
     @InjectMocks RutaService service;
 
     private HojaRuta hojaDe(Long conductorId) {
         HojaRuta h = new HojaRuta();
         h.setId(1L);
         h.setConductorId(conductorId);
+        h.setCamionId(4L);
         return h;
     }
 
@@ -163,12 +169,108 @@ class RutaServiceTest {
     void hojaDelMismoDiaSeReutiliza() {
         HojaRuta existente = hojaDe(3L);
         LocalDate hoy = LocalDate.of(2026, 1, 1);
-        when(hojaRutaRepository.findFirstByConductorIdAndFecha(3L, hoy)).thenReturn(Optional.of(existente));
+        when(hojaRutaRepository.findFirstByCamionIdAndFecha(4L, hoy)).thenReturn(Optional.of(existente));
 
-        HojaRuta r = service.crearHoja(new HojaRutaRequest(3L, 1L, hoy));
+        HojaRuta r = service.crearHoja(new HojaRutaRequest(3L, 4L, hoy));
 
         assertThat(r).isSameAs(existente);
         verify(hojaRutaRepository, never()).save(any(HojaRuta.class));
+    }
+
+    @Test
+    void hojaCreadaALaVezPorOtraPeticionSeReutiliza() {
+        HojaRuta ganadora = hojaDe(3L);
+        LocalDate hoy = LocalDate.of(2026, 1, 1);
+        when(hojaRutaRepository.findFirstByCamionIdAndFecha(4L, hoy))
+                .thenReturn(Optional.empty(), Optional.of(ganadora));
+        when(hojaRutaRepository.save(any(HojaRuta.class)))
+                .thenThrow(new DataIntegrityViolationException("uk_hoja_camion_fecha"));
+
+        assertThat(service.crearHoja(new HojaRutaRequest(3L, 4L, hoy))).isSameAs(ganadora);
+    }
+
+    @Test
+    void crearHojaSinCamionLanzaYNoGuarda() {
+        assertThatThrownBy(() -> service.crearHoja(new HojaRutaRequest(3L, null, LocalDate.of(2026, 1, 1))))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(hojaRutaRepository, never()).save(any(HojaRuta.class));
+    }
+
+    private Parada paradaRegistrable() {
+        Parada p = paradaEnHoja1();
+        p.setSolicitudId(7L);
+        when(paradaRepository.findById(5L)).thenReturn(Optional.of(p));
+        when(hojaRutaRepository.findById(1L)).thenReturn(Optional.of(hojaDe(3L)));
+        when(paradaRepository.save(any(Parada.class))).thenAnswer(inv -> inv.getArgument(0));
+        return p;
+    }
+
+    @Test
+    void liberaElCamionDeLaHojaAntesDeNotificar() {
+        Parada p = paradaRegistrable();
+
+        service.registrarResultado(3L, "CONDUCTOR", 5L, "REALIZADA");
+
+        InOrder orden = inOrder(paradaRepository, liberador, notificador);
+        orden.verify(paradaRepository).save(p);
+        orden.verify(liberador).liberar(4L);
+        orden.verify(paradaRepository).save(p);
+        orden.verify(notificador).actualizarEstado(7L, "REALIZADA");
+        assertThat(p.isCamionLiberado()).isTrue();
+    }
+
+    @Test
+    void liberaUnaSolaVezAunqueSeRepitaElRegistro() {
+        paradaRegistrable();
+
+        service.registrarResultado(3L, "CONDUCTOR", 5L, "REALIZADA");
+        service.registrarResultado(3L, "CONDUCTOR", 5L, "REALIZADA");
+        service.registrarResultado(3L, "CONDUCTOR", 5L, "NO_REALIZADA");
+
+        verify(liberador, times(1)).liberar(4L);
+        verify(notificador, times(2)).actualizarEstado(7L, "REALIZADA");
+    }
+
+    @Test
+    void siFlotaFallaNoMarcaNiNotificaYElReintentoLibera() {
+        Parada p = paradaRegistrable();
+        doThrow(new IllegalStateException("flota caída")).doNothing().when(liberador).liberar(4L);
+
+        assertThatThrownBy(() -> service.registrarResultado(3L, "CONDUCTOR", 5L, "NO_REALIZADA"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(p.getEstado()).isEqualTo("NO_REALIZADA");
+        assertThat(p.isCamionLiberado()).isFalse();
+        verify(notificador, never()).actualizarEstado(any(), any());
+
+        service.registrarResultado(3L, "CONDUCTOR", 5L, "NO_REALIZADA");
+
+        assertThat(p.isCamionLiberado()).isTrue();
+        verify(liberador, times(2)).liberar(4L);
+        verify(notificador).actualizarEstado(7L, "NO_REALIZADA");
+    }
+
+    @Test
+    void siSolicitudesFallaElReintentoNoLiberaDeNuevo() {
+        Parada p = paradaRegistrable();
+        doThrow(new IllegalStateException("solicitudes caído")).doNothing()
+                .when(notificador).actualizarEstado(7L, "REALIZADA");
+
+        assertThatThrownBy(() -> service.registrarResultado(3L, "CONDUCTOR", 5L, "REALIZADA"))
+                .isInstanceOf(IllegalStateException.class);
+        service.registrarResultado(3L, "CONDUCTOR", 5L, "REALIZADA");
+
+        assertThat(p.isCamionLiberado()).isTrue();
+        verify(liberador, times(1)).liberar(4L);
+    }
+
+    @Test
+    void paradaAjenaNoLiberaCapacidad() {
+        when(paradaRepository.findById(5L)).thenReturn(Optional.of(paradaEnHoja1()));
+        when(hojaRutaRepository.findById(1L)).thenReturn(Optional.of(hojaDe(9L)));
+
+        service.registrarResultado(3L, "CONDUCTOR", 5L, "REALIZADA");
+
+        verify(liberador, never()).liberar(any());
     }
 
     @Test

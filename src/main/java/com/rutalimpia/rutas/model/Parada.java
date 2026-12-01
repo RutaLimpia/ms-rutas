@@ -2,6 +2,7 @@ package com.rutalimpia.rutas.model;
 
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnDefault;
 
 @Entity
 @Table(name = "paradas")
@@ -14,7 +15,14 @@ public class Parada {
     private String direccion;
     private String tipoResiduo;
     private String estado; // PENDIENTE, REALIZADA, NO_REALIZADA
+    // true cuando Flota ya recuperó la capacidad que ocupaba este retiro: no se libera dos veces.
+    // El valor por defecto en la columna deja en false las filas que ya existían
+    @Column(nullable = false)
+    @ColumnDefault("false")
+    private boolean camionLiberado;
 
+    public boolean isCamionLiberado() { return camionLiberado; }
+    public void setCamionLiberado(boolean camionLiberado) { this.camionLiberado = camionLiberado; }
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public Long getHojaRutaId() { return hojaRutaId; }

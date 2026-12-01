@@ -7,6 +7,7 @@ import com.rutalimpia.rutas.model.Parada;
 import com.rutalimpia.rutas.repository.HojaRutaRepository;
 import com.rutalimpia.rutas.repository.ParadaRepository;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -22,25 +23,38 @@ public class RutaService {
     private final HojaRutaRepository hojaRutaRepository;
     private final ParadaRepository paradaRepository;
     private final NotificadorSolicitudes notificador;
+    private final LiberadorCamion liberador;
 
     public RutaService(HojaRutaRepository hojaRutaRepository, ParadaRepository paradaRepository,
-                       NotificadorSolicitudes notificador) {
+                       NotificadorSolicitudes notificador, LiberadorCamion liberador) {
         this.hojaRutaRepository = hojaRutaRepository;
         this.paradaRepository = paradaRepository;
         this.notificador = notificador;
+        this.liberador = liberador;
     }
 
     // Llamado solo por la Lambda de asignación (red privada, sin ruta de gateway).
-    // Una hoja por conductor y día: si ya existe, se reutiliza para agregar la nueva parada.
+    // Una hoja por camión y día: si ya existe, se reutiliza para agregar la nueva parada.
     public HojaRuta crearHoja(HojaRutaRequest request) {
-        return hojaRutaRepository.findFirstByConductorIdAndFecha(request.conductorId(), request.fecha())
-                .orElseGet(() -> {
-                    HojaRuta hoja = new HojaRuta();
-                    hoja.setConductorId(request.conductorId());
-                    hoja.setCamionId(request.camionId());
-                    hoja.setFecha(request.fecha());
-                    return hojaRutaRepository.save(hoja);
-                });
+        if (request.camionId() == null || request.conductorId() == null || request.fecha() == null) {
+            throw new IllegalArgumentException("conductorId, camionId y fecha son obligatorios");
+        }
+        return hojaRutaRepository.findFirstByCamionIdAndFecha(request.camionId(), request.fecha())
+                .orElseGet(() -> nuevaHoja(request));
+    }
+
+    private HojaRuta nuevaHoja(HojaRutaRequest request) {
+        HojaRuta hoja = new HojaRuta();
+        hoja.setConductorId(request.conductorId());
+        hoja.setCamionId(request.camionId());
+        hoja.setFecha(request.fecha());
+        try {
+            return hojaRutaRepository.save(hoja);
+        } catch (DataIntegrityViolationException e) {
+            // Otra petición creó la hoja de este camión y día al mismo tiempo: se usa esa
+            return hojaRutaRepository.findFirstByCamionIdAndFecha(request.camionId(), request.fecha())
+                    .orElseThrow(() -> e);
+        }
     }
 
     // Llamado solo por la Lambda de asignación (red privada, sin ruta de gateway).
@@ -85,28 +99,36 @@ public class RutaService {
 
     // Sin estado se asume NO_REALIZADA. Otro valor distinto de los dos permitidos se rechaza.
     // Vacío si la parada no existe o su hoja es de otro conductor.
-    // Tras guardar, notifica a Solicitudes. Si esa llamada falla, el error sube y el conductor
-    // puede reintentar: reenviar el mismo estado es seguro (idempotente).
+    // Orden: 1) guarda el estado, 2) libera la capacidad del camión de la hoja, si no se había
+    // liberado, y 3) notifica a Solicitudes. Si Flota o Solicitudes fallan, el error sube y el
+    // conductor puede reintentar: el reintento completa lo que falte sin liberar dos veces.
     public Optional<Parada> registrarResultado(Long usuarioId, String rol, Long id, String estado) {
         exigirConductor(rol);
         String nuevo = estado == null ? "NO_REALIZADA" : estado;
         if (!ESTADOS_RESULTADO.contains(nuevo)) {
             throw new IllegalArgumentException("Estado inválido: " + nuevo);
         }
-        Optional<Parada> guardada = paradaRepository.findById(id)
-                .filter(p -> hojaRutaRepository.findById(p.getHojaRutaId())
-                        .map(h -> usuarioId.equals(h.getConductorId()))
-                        .orElse(false))
-                .map(p -> {
-                    p.setEstado(nuevo);
-                    return paradaRepository.save(p);
-                });
-        guardada.ifPresent(p -> {
-            if (p.getSolicitudId() != null) {
-                notificador.actualizarEstado(p.getSolicitudId(), nuevo);
-            }
-        });
-        return guardada;
+        Optional<Parada> parada = paradaRepository.findById(id);
+        Optional<HojaRuta> hojaPropia = parada
+                .flatMap(p -> hojaRutaRepository.findById(p.getHojaRutaId()))
+                .filter(h -> usuarioId.equals(h.getConductorId()));
+        if (hojaPropia.isEmpty()) {
+            return Optional.empty();
+        }
+        Parada p = parada.get();
+        p.setEstado(nuevo);
+        p = paradaRepository.save(p);
+
+        Long camionId = hojaPropia.get().getCamionId();
+        if (!p.isCamionLiberado() && camionId != null) {
+            liberador.liberar(camionId);
+            p.setCamionLiberado(true);
+            p = paradaRepository.save(p);
+        }
+        if (p.getSolicitudId() != null) {
+            notificador.actualizarEstado(p.getSolicitudId(), nuevo);
+        }
+        return Optional.of(p);
     }
 
     private void exigirConductor(String rol) {

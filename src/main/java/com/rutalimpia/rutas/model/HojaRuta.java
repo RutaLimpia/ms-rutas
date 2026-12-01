@@ -5,7 +5,9 @@ import jakarta.persistence.*;
 import java.time.LocalDate;
 
 @Entity
-@Table(name = "hojas_ruta")
+// Una hoja por camión y día. La restricción lo garantiza aunque dos peticiones lleguen a la vez
+@Table(name = "hojas_ruta", uniqueConstraints =
+        @UniqueConstraint(name = "uk_hoja_camion_fecha", columnNames = {"camion_id", "fecha"}))
 public class HojaRuta {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

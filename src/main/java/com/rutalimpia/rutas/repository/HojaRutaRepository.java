@@ -11,5 +11,5 @@ import java.util.Optional;
 public interface HojaRutaRepository extends JpaRepository<HojaRuta, Long> {
     List<HojaRuta> findByConductorId(Long conductorId);
 
-    Optional<HojaRuta> findFirstByConductorIdAndFecha(Long conductorId, LocalDate fecha);
+    Optional<HojaRuta> findFirstByCamionIdAndFecha(Long camionId, LocalDate fecha);
 }
