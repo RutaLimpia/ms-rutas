@@ -90,7 +90,8 @@ class HojaPorCamionTest {
     // Las paradas anteriores a la columna deben quedar en false, nunca en NULL.
     @Test
     void camionLiberadoEsFalsePorDefecto() {
-        jdbc.update("insert into paradas (hoja_ruta_id, solicitud_id, estado) values (1, 1, 'PENDIENTE')");
+        Long hojaId = hoja(2L, 1L, HOY);
+        jdbc.update("insert into paradas (hoja_ruta_id, solicitud_id, estado) values (?, 1, 'PENDIENTE')", hojaId);
 
         assertThat(paradas.findAll()).singleElement().extracting(Parada::isCamionLiberado).isEqualTo(false);
     }

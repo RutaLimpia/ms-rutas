@@ -9,6 +9,7 @@ import com.rutalimpia.rutas.repository.ParadaRepository;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -59,20 +60,21 @@ public class RutaService {
 
     // Llamado solo por la Lambda de asignación (red privada, sin ruta de gateway).
     // Una parada por solicitud: si SQS o la Lambda repiten el mensaje, se devuelve la existente.
+    // @Transactional: la hoja y su colección de paradas quedan gestionadas mientras se enlaza la parada.
+    @Transactional
     public Parada crearParada(ParadaRequest request) {
         if (request.hojaRutaId() == null || request.solicitudId() == null) {
             throw new IllegalArgumentException("hojaRutaId y solicitudId son obligatorios");
         }
-        if (!hojaRutaRepository.existsById(request.hojaRutaId())) {
-            throw new IllegalArgumentException("Hoja de ruta inexistente: " + request.hojaRutaId());
-        }
+        HojaRuta hoja = hojaRutaRepository.findById(request.hojaRutaId())
+                .orElseThrow(() -> new IllegalArgumentException("Hoja de ruta inexistente: " + request.hojaRutaId()));
         return paradaRepository.findFirstBySolicitudId(request.solicitudId())
-                .orElseGet(() -> nuevaParada(request));
+                .orElseGet(() -> nuevaParada(hoja, request));
     }
 
-    private Parada nuevaParada(ParadaRequest request) {
+    private Parada nuevaParada(HojaRuta hoja, ParadaRequest request) {
         Parada parada = new Parada();
-        parada.setHojaRutaId(request.hojaRutaId());
+        hoja.agregarParada(parada);
         parada.setSolicitudId(request.solicitudId());
         parada.setDireccion(request.direccion());
         parada.setTipoResiduo(request.tipoResiduo());
@@ -94,7 +96,7 @@ public class RutaService {
         exigirConductor(rol);
         return hojaRutaRepository.findById(hojaRutaId)
                 .filter(h -> usuarioId.equals(h.getConductorId()))
-                .map(h -> paradaRepository.findByHojaRutaId(hojaRutaId));
+                .map(h -> paradaRepository.findByHojaRuta_Id(hojaRutaId));
     }
 
     // Sin estado se asume NO_REALIZADA. Otro valor distinto de los dos permitidos se rechaza.

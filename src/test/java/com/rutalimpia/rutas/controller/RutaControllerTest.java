@@ -49,10 +49,11 @@ class RutaControllerTest {
     // Parada 5, de la solicitud 7, en la hoja del camión 4 y del conductor 3.
     private Parada paradaRegistrable() {
         HojaRuta hoja = new HojaRuta();
+        hoja.setId(1L);
         hoja.setConductorId(3L);
         hoja.setCamionId(4L);
         Parada parada = new Parada();
-        parada.setHojaRutaId(1L);
+        hoja.agregarParada(parada);
         parada.setSolicitudId(7L);
         when(paradaRepository.findById(5L)).thenReturn(Optional.of(parada));
         when(hojaRutaRepository.findById(1L)).thenReturn(Optional.of(hoja));
@@ -91,7 +92,9 @@ class RutaControllerTest {
 
         registrar("NO_REALIZADA")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.camionLiberado").value(true));
+                .andExpect(jsonPath("$.camionLiberado").value(true))
+                .andExpect(jsonPath("$.hojaRutaId").value(1))
+                .andExpect(jsonPath("$.hojaRuta").doesNotExist());
         verify(liberador, times(2)).liberar(4L);
         verify(notificador).actualizarEstado(7L, "NO_REALIZADA");
     }

@@ -48,13 +48,14 @@ class RutaServiceTest {
 
     private Parada paradaEnHoja1() {
         Parada p = new Parada();
-        p.setHojaRutaId(1L);
+        hojaDe(3L).agregarParada(p);
         return p;
     }
 
     @Test
     void crearParadaFijaEstadoPendiente() {
-        when(hojaRutaRepository.existsById(1L)).thenReturn(true);
+        HojaRuta hoja = hojaDe(3L);
+        when(hojaRutaRepository.findById(1L)).thenReturn(Optional.of(hoja));
         when(paradaRepository.findFirstBySolicitudId(2L)).thenReturn(Optional.empty());
         when(paradaRepository.save(any(Parada.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -62,6 +63,8 @@ class RutaServiceTest {
 
         assertThat(p.getEstado()).isEqualTo("PENDIENTE");
         assertThat(p.getHojaRutaId()).isEqualTo(1L);
+        assertThat(p.getHojaRuta()).isSameAs(hoja);
+        assertThat(hoja.getParadas()).containsExactly(p);
         assertThat(p.getSolicitudId()).isEqualTo(2L);
     }
 
@@ -76,7 +79,7 @@ class RutaServiceTest {
 
     @Test
     void crearParadaEnHojaInexistenteLanzaYNoGuarda() {
-        when(hojaRutaRepository.existsById(999L)).thenReturn(false);
+        when(hojaRutaRepository.findById(999L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.crearParada(new ParadaRequest(999L, 2L, "Calle 1", "VIDRIO")))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -89,7 +92,7 @@ class RutaServiceTest {
         Parada existente = paradaEnHoja1();
         existente.setSolicitudId(2L);
         existente.setEstado("REALIZADA");
-        when(hojaRutaRepository.existsById(1L)).thenReturn(true);
+        when(hojaRutaRepository.findById(1L)).thenReturn(Optional.of(hojaDe(3L)));
         when(paradaRepository.findFirstBySolicitudId(2L)).thenReturn(Optional.of(existente));
 
         Parada p = service.crearParada(new ParadaRequest(1L, 2L, "Otra calle", "PAPEL"));

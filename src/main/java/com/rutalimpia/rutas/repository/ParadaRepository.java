@@ -7,6 +7,6 @@ import java.util.List;
 import java.util.Optional;
 
 public interface ParadaRepository extends JpaRepository<Parada, Long> {
-    List<Parada> findByHojaRutaId(Long hojaRutaId);
+    List<Parada> findByHojaRuta_Id(Long hojaRutaId);
     Optional<Parada> findFirstBySolicitudId(Long solicitudId);
 }
