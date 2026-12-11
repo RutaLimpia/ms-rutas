@@ -1,6 +1,7 @@
 package com.rutalimpia.rutas.model;
 
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import org.hibernate.annotations.ColumnDefault;
 
@@ -10,7 +11,12 @@ public class Parada {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-    private Long hojaRutaId;
+    // Lado dueño de la relación (guarda la FK). LAZY: no se carga la hoja si no se necesita.
+    // @JsonIgnore evita el ciclo Parada -> HojaRuta -> Parada al serializar; el JSON expone solo hojaRutaId.
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "hoja_ruta_id", nullable = false, foreignKey = @ForeignKey(name = "fk_parada_hoja_ruta"))
+    @JsonIgnore
+    private HojaRuta hojaRuta;
     private Long solicitudId;
     private String direccion;
     private String tipoResiduo;
@@ -25,8 +31,10 @@ public class Parada {
     public void setCamionLiberado(boolean camionLiberado) { this.camionLiberado = camionLiberado; }
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
-    public Long getHojaRutaId() { return hojaRutaId; }
-    public void setHojaRutaId(Long hojaRutaId) { this.hojaRutaId = hojaRutaId; }
+    public HojaRuta getHojaRuta() { return hojaRuta; }
+    public void setHojaRuta(HojaRuta hojaRuta) { this.hojaRuta = hojaRuta; }
+    // Mantiene "hojaRutaId" en el JSON de la API. Sobre un proxy LAZY, getId() no carga la hoja.
+    public Long getHojaRutaId() { return hojaRuta != null ? hojaRuta.getId() : null; }
     public Long getSolicitudId() { return solicitudId; }
     public void setSolicitudId(Long solicitudId) { this.solicitudId = solicitudId; }
     public String getDireccion() { return direccion; }
